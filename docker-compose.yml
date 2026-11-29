@@ -1,0 +1,225 @@
+name: cinema101
+
+x-database: &database
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  restart: unless-stopped
+  environment:
+    ACCEPT_EULA: "Y"
+    MSSQL_PID: Developer
+    MSSQL_SA_PASSWORD: ${SQL_SA_PASSWORD:?Set SQL_SA_PASSWORD in .env}
+    MSSQL_MEMORY_LIMIT_MB: "1024"
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q \"SELECT 1\" > /dev/null"]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+    start_period: 20s
+
+x-service-environment: &service-environment
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER in .env}
+  RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+  Jwt__Key: ${JWT_KEY:?Set JWT_KEY in .env}
+  Jwt__LifetimeMinutes: ${JWT_LIFETIME_MINUTES:-60}
+
+services:
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15673}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - messaging
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  identity-db:
+    <<: *database
+    ports:
+      - "127.0.0.1:14331:1433"
+    volumes:
+      - identity-db-data:/var/opt/mssql
+    networks:
+      - identity-data
+
+  identity:
+    build:
+      context: .
+      args:
+        PROJECT: src/Services/Cinema.Identity/Cinema.Identity.csproj
+        ASSEMBLY: Cinema.Identity
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      ConnectionStrings__Default: Server=identity-db;Database=CinemaIdentity;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True
+      DefaultAdmin__Email: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}
+      DefaultAdmin__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+    networks:
+      - gateway
+      - messaging
+      - identity-data
+
+  movies-db:
+    <<: *database
+    ports:
+      - "127.0.0.1:14332:1433"
+    volumes:
+      - movies-db-data:/var/opt/mssql
+    networks:
+      - movies-data
+
+  movies:
+    build:
+      context: .
+      args:
+        PROJECT: src/Services/Cinema.Movies/Cinema.Movies.csproj
+        ASSEMBLY: Cinema.Movies
+    restart: unless-stopped
+    depends_on:
+      movies-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      ConnectionStrings__Default: Server=movies-db;Database=CinemaMovies;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True
+    networks:
+      - gateway
+      - messaging
+      - movies-data
+
+  actors-db:
+    <<: *database
+    ports:
+      - "127.0.0.1:14333:1433"
+    volumes:
+      - actors-db-data:/var/opt/mssql
+    networks:
+      - actors-data
+
+  actors:
+    build:
+      context: .
+      args:
+        PROJECT: src/Services/Cinema.Actors/Cinema.Actors.csproj
+        ASSEMBLY: Cinema.Actors
+    restart: unless-stopped
+    depends_on:
+      actors-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      ConnectionStrings__Default: Server=actors-db;Database=CinemaActors;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True
+    networks:
+      - gateway
+      - messaging
+      - actors-data
+
+  cast-db:
+    <<: *database
+    ports:
+      - "127.0.0.1:14334:1433"
+    volumes:
+      - cast-db-data:/var/opt/mssql
+    networks:
+      - cast-data
+
+  cast:
+    build:
+      context: .
+      args:
+        PROJECT: src/Services/Cinema.Cast/Cinema.Cast.csproj
+        ASSEMBLY: Cinema.Cast
+    restart: unless-stopped
+    depends_on:
+      cast-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      ConnectionStrings__Default: Server=cast-db;Database=CinemaCast;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True
+    networks:
+      - gateway
+      - messaging
+      - cast-data
+
+  chat-db:
+    <<: *database
+    ports:
+      - "127.0.0.1:14335:1433"
+    volumes:
+      - chat-db-data:/var/opt/mssql
+    networks:
+      - chat-data
+
+  chat:
+    build:
+      context: .
+      args:
+        PROJECT: src/Services/Cinema.Chat/Cinema.Chat.csproj
+        ASSEMBLY: Cinema.Chat
+    restart: unless-stopped
+    depends_on:
+      chat-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *service-environment
+      ConnectionStrings__Default: Server=chat-db;Database=CinemaChat;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True
+    networks:
+      - gateway
+      - messaging
+      - chat-data
+
+  gateway:
+    build:
+      context: .
+      args:
+        PROJECT: src/Gateway/Cinema.Gateway/Cinema.Gateway.csproj
+        ASSEMBLY: Cinema.Gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-5100}:8080"
+    depends_on:
+      - identity
+      - movies
+      - actors
+      - cast
+      - chat
+    networks:
+      - gateway
+
+networks:
+  gateway:
+  messaging:
+  identity-data:
+  movies-data:
+  actors-data:
+  cast-data:
+  chat-data:
+
+volumes:
+  rabbitmq-data:
+  identity-db-data:
+  movies-db-data:
+  actors-db-data:
+  cast-db-data:
+  chat-db-data:

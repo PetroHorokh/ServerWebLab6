@@ -1,0 +1,12 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.rsuser
+*.DotSettings.user
+TestResults/
+.env
+/CLAUDE.md

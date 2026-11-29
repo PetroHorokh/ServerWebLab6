@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "Cinema.Movies": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:57025;http://localhost:57033"
+    }
+  }
+}
